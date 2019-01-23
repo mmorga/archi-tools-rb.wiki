@@ -20,18 +20,6 @@ require "rake/clean"
 DIAGRAMS_FOLDER = "diagrams"
 ENTITIES_FOLDER = "entities"
 
-MODEL_HASH = {}
-DIAGRAM_DIR_HASH = {}
-ENTITIES_DIR_HASH = {}
-
-def output_dir(basedir, subdir)
-  out_dir = File.join(basedir, subdir)
-  directory out_dir
-  task build: out_dir
-  CLOBBER.include out_dir
-  out_dir
-end
-
 # Returns the base directory into which the diagrams and entities directories
 # are created for this model. If there is more than one ArchiMate model in
 # a directory, then a directory is created with the name of the model file
@@ -41,53 +29,51 @@ def output_basedir(src)
   if Dir.glob(File.join(File.dirname(src), "*.archimate")).size > 1
     basedir = File.join(basedir, File.basename(src, ".archimate"))
     directory basedir
-    task build: basedir
-    CLOBBER.include(basedir)
+    file src => basedir
+    CLOBBER.include basedir
   end
   basedir
 end
 
-desc "Extracts the CSV and image data from the ArchiMate model"
-task :build => [:readmodel, :export_csv, :export_diagrams]
+# Creates a subdir (for entities or diagrams) under a basedir
+def output_dir(basedir, subdir)
+  out_dir = File.join(basedir, subdir)
+  directory out_dir => basedir
+  CLOBBER.include out_dir
+  out_dir
+end
+
+ModelPaths = Struct.new(:diagrams_path, :entities_path)
+
+MODEL_HASH = Hash.new do |hash, key|
+  basedir = output_basedir(key)
+  hash[key] = ModelPaths.new(
+    output_dir(basedir, DIAGRAMS_FOLDER),
+    output_dir(basedir, ENTITIES_FOLDER)
+  )
+end
 
 FileList['**/*.archimate'].each do |src|
-  basedir = output_basedir(src)
-  DIAGRAM_DIR_HASH[src] = output_dir(basedir, DIAGRAMS_FOLDER)
-  ENTITIES_DIR_HASH[src] = output_dir(basedir, ENTITIES_FOLDER)
-  task readmodel: src
-  task export_csv: src
-  task export_csv: ENTITIES_DIR_HASH[src]
-  task export_diagrams: src
-  task export_diagrams: DIAGRAM_DIR_HASH[src]
+  task build: src
+  model_paths = MODEL_HASH[src]
+  file src => [model_paths.entities_path, model_paths.diagrams_path]
 end
 
-task :readmodel do |t|
+desc "Extracts the CSV and image data from the ArchiMate model"
+task :build do |t|
   t.prerequisites.each do |src|
     puts "Reading ArchiMate model #{src}"
-    MODEL_HASH[src] = Archimate.read(src)
-  end
-end
+    model = Archimate.read(src)
 
-task :export_csv do |t|
-  t.prerequisites.each do |src|
-    if MODEL_HASH.include?(src)
-      puts "Exporting entities for #{src}"
-      Archimate::Export::CSVExport.new(MODEL_HASH[src]).to_csv(output_dir: ENTITIES_DIR_HASH[src])
-    end
-  end
-end
+    puts "Exporting entities for #{src}"
+    Archimate::Export::CSVExport.new(model).to_csv(output_dir: MODEL_HASH[src].entities_path)
 
-task :export_diagrams do |t|
-  t.prerequisites.each do |src|
-    if MODEL_HASH.include?(src)
-      puts "Exporting diagrams for #{src}"
-      Archimate::Cli::Svger.new(MODEL_HASH[src].diagrams, DIAGRAM_DIR_HASH[src], :name).export_svgs
-    end
+    puts "Exporting diagrams for #{src}"
+    Archimate::Cli::Svger.new(model.diagrams, MODEL_HASH[src].diagrams_path, :name).export_svgs
   end
 end
 
 task default: :build
-
 ```
 
 To install dependencies run: `bundle`
